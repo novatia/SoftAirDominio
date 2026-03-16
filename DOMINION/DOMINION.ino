@@ -1,10 +1,18 @@
 #define RADIO_ENABLED false
+#define SERIAL_ENABLED true
 
 #if RADIO_ENABLED == true
 #include <ELECHOUSE_CC1101.h>
 #endif
 
 #include <LiquidCrystal.h>
+
+#if SERIAL_ENABLED
+#include <SoftwareSerial.h>
+#define SERIAL_RX_PIN A2
+#define SERIAL_TX_PIN A3
+SoftwareSerial g_MeshSerial(SERIAL_RX_PIN, SERIAL_TX_PIN);
+#endif
 
                             //1  GND
                             //2  VCC 3.3V
@@ -82,9 +90,12 @@ unsigned long g_TransmitTime = 0;
 unsigned long g_TransmitInterval = 1000; // Update interval in milliseconds (1 second)
 unsigned long g_ALHOA = 1;
 
-#define BUFFER_LEN
-//R000000
-byte g_Buffer[BUFFER_LEN] = "";
+unsigned long g_SerialTime = 0;
+unsigned long g_SerialInterval = 5000; // Serial output interval in milliseconds (5 seconds)
+
+#define BUFFER_LEN (ID_LEN + 1 + sizeof(unsigned long) + 1 + sizeof(unsigned long) + 1)
+//SSSSSSSS + Rflag + Rtttt + Bflag + Btttt + NULL
+byte g_Buffer[BUFFER_LEN];
 
 #define ID_LEN 8
 byte g_SessionID[ID_LEN] ;
@@ -92,7 +103,7 @@ byte g_SessionID[ID_LEN] ;
 void generate_session_id()
 {
   for (int i=0;i<ID_LEN;i++)
-      g_SessionID[ID_LEN]= random(65, 90);
+      g_SessionID[i]= random(65, 90);
 }
 
 void setup() 
@@ -113,7 +124,31 @@ void setup()
     generate_session_id();
   #endif
 
+  #if SERIAL_ENABLED
+    g_MeshSerial.begin(9600);
+  #endif
+
 }
+
+#if SERIAL_ENABLED
+void SerialTransmit()
+{
+    g_SerialTime = g_CurrentTime;
+
+    char ctrl = 'N';
+    if (g_LastSquad == Squad::Red)  ctrl = 'R';
+    if (g_LastSquad == Squad::Blue) ctrl = 'B';
+
+    // Format: DOM,<CTRL>,<RED_SEC>,<BLU_SEC>\n
+    g_MeshSerial.print("DOM,");
+    g_MeshSerial.print(ctrl);
+    g_MeshSerial.print(',');
+    g_MeshSerial.print(g_RedCounter);
+    g_MeshSerial.print(',');
+    g_MeshSerial.print(g_BlueCounter);
+    g_MeshSerial.print('\n');
+}
+#endif
 
 #if RADIO_ENABLED
 void Transmit ()
@@ -123,10 +158,11 @@ void Transmit ()
     //check if other are transmitting
     if (ELECHOUSE_cc1101.CheckReceiveFlag())
     {
-      g_ALHOA *= 10; //increase transmit exp time 
+      g_ALHOA *= 10; //increase transmit exp time (backoff)
     }
-    else 
+    else
     {
+      g_ALHOA = 1; //reset backoff after successful transmission
       size_t  index = 0;
       //SSSSSSSS
       memcpy(g_Buffer, g_SessionID, ID_LEN);
@@ -247,6 +283,13 @@ void loop()
   if (g_CurrentTime >= g_TransmitTime + g_TransmitInterval + g_ALHOA)
   {
     Transmit();
+  }
+  #endif
+
+  #if SERIAL_ENABLED
+  if (g_CurrentTime >= g_SerialTime + g_SerialInterval)
+  {
+    SerialTransmit();
   }
   #endif
 }
